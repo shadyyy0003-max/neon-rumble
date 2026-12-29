@@ -28,7 +28,7 @@ io.on("connection", socket => {
     const room=String(d?.room||"").toUpperCase(), r=rooms.get(room);
     if(!r || (socket.id!==r.host && socket.id!==r.guest)) return;
     const player=socket.id===r.host?0:1, character=Number(d.character);
-    if(!Number.isInteger(character)||character<0||character>20) return;
+    if(!Number.isInteger(character)||character<0||character>5) return;
     r.characters[player]=character;
     socket.to(room).emit("peer-character",{player,character});
   });
@@ -36,6 +36,12 @@ io.on("connection", socket => {
     const room=String(d?.room||"").toUpperCase(), r=rooms.get(room);
     if(!r || (socket.id!==r.host && socket.id!==r.guest)) return;
     socket.to(room).emit("peer-input",{actions:Array.isArray(d.actions)?d.actions:[]});
+  });
+  socket.on("game-state", d => {
+    const room=String(d?.room||"").toUpperCase(), r=rooms.get(room);
+    if(!r || socket.id!==r.host || !r.guest || !d.state) return;
+    // Only the room host may publish authoritative combat state.
+    socket.to(room).emit("game-state", d.state);
   });
   socket.on("start-match", d => {
     const room=String(d?.room||"").toUpperCase(), r=rooms.get(room);
