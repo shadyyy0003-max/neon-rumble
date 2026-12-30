@@ -48,10 +48,11 @@
 .tailCounter{color:#ff9bd0;font-weight:900;letter-spacing:.06em;text-shadow:0 0 8px #ff63c0;font-size:9px}.tailCounter.low{color:#ffcf69}
 
 body.online-host-spectator #touchControls{display:none!important}
-/* Every online fighter device gets exactly one control deck. P3/P4 reuse
-   the first physical deck on their own device; input routing maps it to their slot. */
-body.online-guest #touchControls .dock[data-player="2"]{display:none!important}
-body.online-guest .dock[data-player="1"]{display:flex!important}
+/* Online player devices use a split control layout: the first dock supplies
+   the joystick, while the second dock supplies the six action buttons.
+   Input routing maps both decks to that device's own online slot. */
+body.online-guest #touchControls .dock[data-player="1"]{display:flex!important}
+body.online-guest #touchControls .dock[data-player="2"]{display:flex!important}
 
 /* Four-fighter HUD layout: keeps the timer centered and gives every fighter a card. */
 .hudrow.multi-fighter{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;align-items:stretch}
