@@ -62,7 +62,7 @@ function cleanupRoom(room) {
 io.on('connection', socket => {
   socket.on('room:create', () => {
     const code = makeCode();
-    const room = { code, host: socket.id, players: new Map(), mode: 'ffa', started: false, roundOver: false, matchOver: false, stateSeq: 0, createdAt: Date.now() };
+    const room = { code, host: socket.id, players: new Map(), mode: 'ffa', started: false, roundOver: false, matchOver: false, paused: false, stateSeq: 0, createdAt: Date.now() };
     rooms.set(code, room);
     socket.join(code);
     socket.emit('room:created', publicRoom(room));
@@ -157,6 +157,7 @@ io.on('connection', socket => {
     room.started = true;
     room.roundOver = false;
     room.matchOver = false;
+    room.paused = false;
     room.stateSeq = 0;
     room.lastStateAt = 0;
     room.matchConfig = { mode: room.mode, players: [...room.players.values()].sort((a, b) => a.slot - b.slot).map(p => ({ slot: p.slot, character: p.character, team: teamForSlot(p.slot, room.mode) })) };
@@ -203,6 +204,7 @@ io.on('connection', socket => {
     // Track the authoritative round boundary so a disconnected player can
     // reclaim their original vacant slot only after the fight has ended.
     room.roundOver = data.state.roundOver === true;
+    room.paused = data.state.paused === true;
     room.lastStateAt = now;
     room.stateSeq++;
     emitRoom(room, 'host:state', { seq: room.stateSeq, state: data.state });
@@ -218,12 +220,22 @@ io.on('connection', socket => {
     emitRoom(room, 'host:match-ended', { result: data?.result ?? null });
   });
 
-  // Explicitly transition every connected device back to the lobby after
-  // the best-of-three match. Guests otherwise keep receiving the final
-  // running=false snapshot and can be pushed back onto the result screen.
+  // Host may return the whole room to character select after a completed
+  // match, or immediately from the synchronized pause menu while paused.
+  socket.on('room:pause', data => {
+    const room = getRoom(socket, data?.room);
+    if (!room || room.host !== socket.id || !room.started || room.matchOver || typeof data?.paused !== 'boolean') return;
+    room.paused = data.paused;
+    emitRoom(room, 'room:pause', { paused: room.paused });
+  });
   socket.on('room:lobby', data => {
     const room = getRoom(socket, data?.room);
-    if (!room || room.host !== socket.id || !canReturnToLobby(room.started, room.matchOver)) return;
+    if (!room || room.host !== socket.id || !(canReturnToLobby(room.started, room.matchOver) || (room.started && room.paused && data?.fromPause === true))) return;
+    room.started = false;
+    room.roundOver = true;
+    room.matchOver = true;
+    room.paused = false;
+    room.stateSeq = 0;
     emitRoom(room, 'room:lobby', { room: room.code, mode: room.mode, players: publicPlayers([...room.players.values()], room.mode) });
   });
 
