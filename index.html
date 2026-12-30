@@ -245,6 +245,12 @@ function netConnect(){
  netSocket.on('host:state',d=>{if(netRole==='guest'&&d&&d.seq>netLastSnapshotSeq)netApplyState({...d.state,seq:d.seq})});
  netSocket.on('room:started',d=>{
   netInLobby=false;
+  // The server restarts its authoritative snapshot sequence at zero for every
+  // newly started match. Clear the guest watermark before accepting snapshots;
+  // otherwise phones that played a previous round can reject the new host's
+  // low sequence numbers and keep displaying stale local result state (DRAW).
+  netLastSnapshotSeq=0;netSnapshotSeq=0;
+  if(netRole==='guest'){ui.result.style.display='none';ui.menu.style.display='none';}
   if(d?.config?.players){netGameMode=d.config.mode||'ffa';netRoster=d.config.players.slice().sort((a,b)=>a.slot-b.slot);for(const pl of netRoster)if(Number.isInteger(pl.slot)&&pl.slot>=1&&pl.slot<=4&&Number.isInteger(pl.character))selectedCharacters[pl.slot-1]=pl.character;}
   netRemoteStart=true;startMatch();
  });
