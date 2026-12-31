@@ -168,7 +168,7 @@ document.getElementById('pauseBtn').addEventListener('click',()=>{if(netReady&&n
 document.getElementById('restartBtn').addEventListener('click',()=>{if(netReady){netSay('線上對戰請使用結算畫面的重新開戰，由房主統一重置。');return;}round=1;matchWins=[0,0];resetRound()});document.getElementById('exitBtn').addEventListener('click',()=>{if(netReady){try{netSocket?.emit('room:leave',{room:netRoom})}catch(e){}leaveOnlineMode();}resetGameToMenu()});
 function setAction(p,a,on,source='default'){if(!inputs[p])return;if(netReady&&p!==netLocalPlayer&&!source.startsWith('net:'))return;let owners=actionSources[p].get(a);if(!owners){owners=new Set();actionSources[p].set(a,owners)}if(on){if(!owners.has(source)){if(owners.size===0)pressed[p].add(a);owners.add(source)}inputs[p].add(a)}else{owners.delete(source);if(owners.size===0){actionSources[p].delete(a);inputs[p].delete(a)}}}
 // Online mode: each browser owns one fighter and relays held actions through the room server.
-let netSocket=null,netRoom=null,netRole=null,netLocalPlayer=0,netReady=false,netRoster=[],netLastSent='',netRemoteStart=false,netPeerReady=false,netSnapshotSeq=0,netLastSnapshotSeq=0,netInputSeq=0,netGameMode='ffa',netInLobby=false;
+let netSocket=null,netRoom=null,netRole=null,netLocalPlayer=0,netReady=false,netRoster=[],netLastSent='',netRemoteStart=false,netPeerReady=false,netSnapshotSeq=0,netLastSnapshotSeq=0,netInputSeq=0,netGameMode='ffa',netInLobby=false,netAwaitingLiveState=false;
 function syncPauseMenu(){pauseLayer.style.display=paused&&running?'flex':'none';document.getElementById('pauseBtn').textContent=paused?'▶':'Ⅱ';document.getElementById('pauseMenuHint').textContent=netRole==='host'?'所有玩家已暫停。可繼續對戰，或結束本場並返回房間。':'房主已暫停對戰，請等待房主繼續或返回房間。';document.getElementById('pauseResumeBtn').style.display=netRole==='guest'?'none':'';document.getElementById('pauseLobbyBtn').style.display=netReady&&netRole==='host'?'':'none';}
 function setOnlinePaused(value){paused=!!value;syncPauseMenu();if(netRole==='host'&&netSocket?.connected)netSocket.emit('room:pause',{room:netRoom,paused});}
 document.getElementById('pauseResumeBtn').addEventListener('click',()=>{if(netReady&&netRole==='host')setOnlinePaused(false);else if(!netReady){paused=false;syncPauseMenu();}});
@@ -178,7 +178,7 @@ function netSay(t){if(netStatus)netStatus.textContent=t}
 function leaveOnlineMode(){
   running=false; paused=false; clearInputState();
   if(netSocket){netSocket.removeAllListeners();netSocket.disconnect();netSocket=null;}
-  netRoom=null;netRole=null;netLocalPlayer=0;netReady=false;netInLobby=false;netRoster=[];netGameMode='ffa';document.body.classList.remove('online-host-spectator','online-guest');netLastSent='';netRemoteStart=false;netPeerReady=false;document.getElementById('onlinePickWrap').style.display='none';ui.controls.classList.remove('online-layout');
+  netRoom=null;netRole=null;netLocalPlayer=0;netReady=false;netInLobby=false;netAwaitingLiveState=false;netRoster=[];netGameMode='ffa';document.body.classList.remove('online-host-spectator','online-guest');netLastSent='';netRemoteStart=false;netPeerReady=false;document.getElementById('onlinePickWrap').style.display='none';ui.controls.classList.remove('online-layout');
   const lp=document.getElementById('localPanel'),np=document.getElementById('netPanel');
   if(lp)lp.style.display='block'; if(np)np.style.display='none';
   document.getElementById('localModeTab')?.classList.add('active');
@@ -203,6 +203,9 @@ function netApplyState(st){
  if(!st||!Array.isArray(st.fighters)||st.fighters.length<2||st.fighters.length>4)return;
  const revive=v=>{if(Array.isArray(v))return v.map(revive);if(v&&typeof v==='object'){if(Array.isArray(v.__nrSet))return new Set(v.__nrSet);for(const k of Object.keys(v))v[k]=revive(v[k]);}return v;};
  const clean=revive(st);
+ /* Ignore any stale pre-start snapshot until the host publishes a live authoritative frame for this match. */
+ if(netRole==='guest'&&netAwaitingLiveState&&clean.running!==true)return;
+ if(netRole==='guest'&&netAwaitingLiveState&&clean.running===true)netAwaitingLiveState=false;
  fighters=clean.fighters; effects.splice(0,effects.length,...(clean.effects||[]));trails.splice(0,trails.length,...(clean.trails||[]));dust.splice(0,dust.length,...(clean.dust||[]));floatTexts.splice(0,floatTexts.length,...(clean.floatTexts||[]));pachinkoGates.splice(0,pachinkoGates.length,...(clean.pachinkoGates||[]));
  if(clean.gameTime!==undefined)gameTime=clean.gameTime;if(clean.hitstop!==undefined)hitstop=clean.hitstop;if(clean.slowMo!==undefined)slowMo=clean.slowMo;if(clean.slowMoScale!==undefined)slowMoScale=clean.slowMoScale;if(clean.shake!==undefined)shake=clean.shake;if(clean.zoom!==undefined)zoom=clean.zoom;if(clean.round!==undefined)round=clean.round;if(clean.roundTimer!==undefined)roundTimer=clean.roundTimer;if(clean.koTimer!==undefined)koTimer=clean.koTimer;if(clean.betweenTimer!==undefined)betweenTimer=clean.betweenTimer;if(clean.freezeIntro!==undefined)freezeIntro=clean.freezeIntro;if(clean.roundOver!==undefined)roundOver=clean.roundOver;if(clean.roundWinnerId!==undefined)roundWinnerId=clean.roundWinnerId;if(clean.running!==undefined)running=clean.running;if(clean.paused!==undefined)paused=clean.paused;if(clean.mode!==undefined)mode=clean.mode;
  if(Array.isArray(clean.matchWins))matchWins=clean.matchWins;
@@ -250,7 +253,7 @@ function netConnect(){
   // otherwise phones that played a previous round can reject the new host's
   // low sequence numbers and keep displaying stale local result state (DRAW).
   netLastSnapshotSeq=0;netSnapshotSeq=0;
-  if(netRole==='guest'){ui.result.style.display='none';ui.menu.style.display='none';}
+  if(netRole==='guest'){netAwaitingLiveState=true;running=true;roundOver=false;roundWinnerId=null;ui.result.style.display='none';ui.menu.style.display='none';}
   if(d?.config?.players){netGameMode=d.config.mode||'ffa';netRoster=d.config.players.slice().sort((a,b)=>a.slot-b.slot);for(const pl of netRoster)if(Number.isInteger(pl.slot)&&pl.slot>=1&&pl.slot<=4&&Number.isInteger(pl.character))selectedCharacters[pl.slot-1]=pl.character;}
   netRemoteStart=true;startMatch();
  });
@@ -261,6 +264,7 @@ function netConnect(){
   // guest watermark too, otherwise every new-round snapshot can be rejected
   // as older than the previous match's final sequence.
   netLastSnapshotSeq=0;netSnapshotSeq=0;
+  if(netRole==='guest')netAwaitingLiveState=true;
   round=1;matchWins=Array.from({length:Math.max(2,Math.min(4,onlineSlotCount()))},()=>0);
   running=true;paused=false;document.getElementById('pauseBtn').textContent='Ⅱ';
   ui.result.style.display='none';ui.menu.style.display='none';ui.controls.classList.toggle('online-layout',true);
@@ -268,7 +272,7 @@ function netConnect(){
  });
  netSocket.on('room:pause',d=>{if(netRole==='guest'&&typeof d?.paused==='boolean'){paused=d.paused;syncPauseMenu();}});
  netSocket.on('room:lobby',d=>{
-  netInLobby=true;running=false;paused=false;netLastSnapshotSeq=0;
+  netInLobby=true;running=false;paused=false;netAwaitingLiveState=false;netLastSnapshotSeq=0;
   if(d?.players)netRoster=d.players.slice().sort((a,b)=>a.slot-b.slot);
   if(d?.mode)netGameMode=d.mode;
   returnToOnlineLobbyLocal();
